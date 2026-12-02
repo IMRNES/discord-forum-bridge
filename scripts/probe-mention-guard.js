@@ -12,25 +12,25 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const { REST } = require(path.join(ROOT, 'node_modules/discord.js'));
 
-const env = Object.fromEntries(
-	require('fs').readFileSync(path.join(ROOT, '.env'), 'utf8')
-		.split('\n').filter((l) => l.includes('=') && !l.trimStart().startsWith('#'))
-		.map((l) => {
-			const i = l.indexOf('=');
-			return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')];
-		}),
-);
-
 const configModule = require(path.join(ROOT, 'src/config'));
 const config = configModule.config;
 const { DiscordTransport } = require(path.join(ROOT, 'src/discord-transport'));
 
-const BOT = '1557805715874386010';
 const GUILD = config.discord.guildId;
+// The bridge bot's own id: it must be the member granted the overwrite, because
+// it is the identity that does the sending.
+const BOT = config.discord.botUserId || null;
 
 async function main() {
-	// cyrene is used only to create/delete the scratch channel; the bridge bot
-	// does the sending, so the send path under test is the real one.
+	// ADMIN_TOKEN is a separate, already-present bot used only to create and
+	// delete the scratch channel. The send under test goes through the real
+	// transport, so the code path being proved is the production one.
+	if (!process.env.ADMIN_TOKEN) {
+		throw new Error('ADMIN_TOKEN is required (bot allowed to create/delete the scratch channel)');
+	}
+	if (!BOT) {
+		throw new Error('DISCORD_BOT_USER_ID is not set, so the overwrite cannot target the bridge bot');
+	}
 	const admin = new REST({ version: '10' }).setToken(process.env.ADMIN_TOKEN);
 	let channelId = null;
 	let transport = null;
