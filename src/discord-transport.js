@@ -20,6 +20,30 @@ const { Client, GatewayIntentBits, Partials, WebhookClient, REST } = require('di
  */
 const NO_WEBHOOK = Symbol('no-webhook');
 
+/**
+ * The ONLY mention policy the bridge may send with.
+ *
+ * Forum posts are user-authored text and are forwarded verbatim, so a post that
+ * literally contains `@everyone` (or `@here`, or a raw `<@&roleid>`) would
+ * otherwise ping the whole guild.
+ *
+ * The permission model does NOT protect against this, which is the part that is
+ * easy to get wrong: the bridge bot has no MENTION_EVERYONE in the relay
+ * (verified against the guild's role and channel overwrites), yet a WEBHOOK post
+ * still resolves the mention, because webhooks bypass the bot permission check.
+ * Proved live: the same payload sent with and without this field came back
+ * `mention_everyone: true` and `false` respectively.
+ *
+ * `parse: []` is the load-bearing part: it tells Discord to render the text but
+ * resolve NO mentions at all. `repliedUser: false` keeps a reply from pinging
+ * its target. Set explicitly on every payload rather than relying on the client
+ * default, so a future discord.js default change cannot silently re-open this.
+ *
+ * @type {{parse: Array, repliedUser: boolean}}
+ */
+const NO_MENTIONS = Object.freeze({ parse: [], repliedUser: false });
+
+
 // Discord CDN root for sticker assets. `cdn.discordapp.com` is the documented
 // host; `media.discordapp.net` serves the same objects and is kept as a
 // fallback because a CDN edge can 404 one host for a single sticker.
@@ -46,6 +70,10 @@ class DiscordTransport {
 				GatewayIntentBits.GuildMembers,
 			],
 			partials: [Partials.Channel, Partials.Message],
+			// Belt-and-braces default. Every send path below also passes
+			// NO_MENTIONS explicitly; this catches anything added later that
+			// forgets to.
+			allowedMentions: NO_MENTIONS,
 		});
 		this.webhooks = new WebhookClient({ id: config.discord.appId, token: config.discord.botToken });
 		// REST is the reliable path for freshly-created threads; the gateway
@@ -250,7 +278,7 @@ class DiscordTransport {
 			// starter can suppress its own link previews. Verified against
 			// discord.js 14.27: ForumThreadManager.create passes the message
 			// straight to MessagePayload, whose resolveBody() emits `flags`.
-			const starter = { content: String(message) };
+			const starter = { content: String(message), allowed_mentions: NO_MENTIONS };
 			if (flags) {
 				starter.flags = flags;
 			}
@@ -323,14 +351,14 @@ class DiscordTransport {
 		for (const chunk of chunkMessage(content, 1900)) {
 			if (webhook) {
 				// eslint-disable-next-line no-await-in-loop
-				await webhook.send({ content: chunk, username: webhookName, avatarURL: webhookAvatar || undefined });
+				await webhook.send({ content: chunk, username: webhookName, avatarURL: webhookAvatar || undefined, allowed_mentions: NO_MENTIONS });
 			} else if (typeof channel.send === 'function') {
 				// eslint-disable-next-line no-await-in-loop
-				await channel.send(chunk);
+				await channel.send({ content: chunk, allowedMentions: NO_MENTIONS });
 			} else {
 				// REST fallback: also the path taken when webhooks are unavailable.
 				// eslint-disable-next-line no-await-in-loop
-				await this.rest.post(`/channels/${threadId}/messages`, { body: { content: chunk } });
+				await this.rest.post(`/channels/${threadId}/messages`, { body: { content: chunk, allowed_mentions: NO_MENTIONS } });
 			}
 		}
 	}
